@@ -2202,20 +2202,7 @@ pub fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
         .striped(true)
         .show(ui, |ui| {
             position_head(ui);
-            for (h, unit, hint) in [
-                (
-                    "Duration",
-                    "",
-                    "Time marked in the position, less its settling and masked time",
-                ),
-                ("Rate", "s/d", "Seconds a day gained (+) or lost (−)"),
-                (
-                    "Amplitude",
-                    "°",
-                    "The balance's swing, from the lift angle set",
-                ),
-                ("Beat Error", "ms", "From the unlock, as a size"),
-            ] {
+            for (h, unit, hint) in FREE_COLUMNS {
                 // Beat error's figures are in the text colour in light
                 // mode: its swatch beside the heading says whose they are.
                 let be = pal.trace_beat_error;
@@ -2293,6 +2280,147 @@ pub fn free_grid(ui: &mut egui::Ui, t: &FreeTable) {
                 ui.end_row();
             }
         });
+}
+
+/// The free table's columns after Position: heading, unit and hover.
+const FREE_COLUMNS: [(&str, &str, &str); 4] = [
+    (
+        "Duration",
+        "",
+        "Time marked in the position, less its settling and masked time",
+    ),
+    ("Rate", "s/d", "Seconds a day gained (+) or lost (−)"),
+    (
+        "Amplitude",
+        "°",
+        "The balance's swing, from the lift angle set",
+    ),
+    ("Beat Error", "ms", "From the unlock, as a size"),
+];
+
+/// [`free_grid`] for a narrow side panel: each position on two lines,
+/// its name and duration, then its rate, amplitude and beat error each
+/// with its unit. The average and largest difference follow likewise.
+pub fn free_list(ui: &mut egui::Ui, t: &FreeTable) {
+    let pal = theme::pal(ui);
+    let stripe = ui.visuals().faint_bg_color;
+    let mut n = 0;
+    let mut block = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+        let fill = if n % 2 == 1 {
+            stripe
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        n += 1;
+        egui::Frame::new()
+            .fill(fill)
+            .inner_margin(egui::Margin::symmetric(6, 3))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 1.0;
+                add(ui);
+            });
+    };
+    for (label, duration, cell) in &t.rows {
+        let marked = *cell != FreeCell::NotMarked;
+        let color = if marked { pal.text } else { pal.text_tertiary };
+        block(ui, &mut |ui| {
+            let first = match cell {
+                FreeCell::NotMarked => ("Not marked".to_string(), pal.text_tertiary),
+                _ => (table_duration(*duration), pal.text),
+            };
+            list_line(ui, RichText::new(label).color(color), first);
+            match cell {
+                FreeCell::Read(rate, amp, be) => {
+                    figures_line(ui, [*rate, *amp, *be], Shown::Position)
+                }
+                FreeCell::Short => note_line(ui, "Under 10 s"),
+                FreeCell::Unread => note_line(ui, "No reading"),
+                FreeCell::NotMarked => note_line(ui, ""),
+            }
+        });
+    }
+    if t.read >= 2 {
+        block(ui, &mut |ui| {
+            let head = RichText::new("Average").strong().color(pal.text);
+            let first = (format!("{} of 6", t.read), pal.text_secondary);
+            list_line(ui, head, first).on_hover_text("Over the positions read");
+            figures_line(ui, t.mean, Shown::Average);
+        });
+        block(ui, &mut |ui| {
+            ui.horizontal(largest_label);
+            figures_line(ui, t.largest, Shown::Size);
+        });
+    }
+}
+
+/// A [`free_list`] entry's first line: its name, and a figure at the right.
+fn list_line(
+    ui: &mut egui::Ui,
+    head: RichText,
+    (text, color): (String, egui::Color32),
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        let r = ui.label(head);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(text).color(color))
+        });
+        r
+    })
+    .inner
+}
+
+/// A [`free_list`] entry's second line, for a position with no figures.
+fn note_line(ui: &mut egui::Ui, text: &str) {
+    let pal = theme::pal(ui);
+    ui.label(RichText::new(text).small().color(pal.text_secondary));
+}
+
+/// What a [`free_list`] line of figures is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Position,
+    Average,
+    Size,
+}
+
+/// A [`free_list`] entry's second line: rate, amplitude and beat error, a
+/// third of the width each, in their colours. A difference's rate is a
+/// size (`Shown::Size`); otherwise it is signed. Summaries are bold.
+fn figures_line(ui: &mut egui::Ui, v: [Option<f64>; 3], shown: Shown) {
+    let pal = theme::pal(ui);
+    let summary = shown != Shown::Position;
+    let rate = if shown == Shown::Size {
+        plain(v[0], RATE)
+    } else {
+        signed(v[0], RATE)
+    };
+    let cells = [
+        (rate, pal.trace_rate, FREE_COLUMNS[1]),
+        (plain(v[1], AMPLITUDE), pal.trace_amplitude, FREE_COLUMNS[2]),
+        (
+            plain(v[2], BEAT_ERROR),
+            pal.ink(pal.trace_beat_error),
+            FREE_COLUMNS[3],
+        ),
+    ];
+    ui.columns(3, |cols| {
+        for (col, (text, color, (h, unit, hint))) in cols.iter_mut().zip(cells) {
+            col.horizontal(|ui| {
+                ui.label(theme::caption(h).color(pal.text_secondary));
+                let sep = if unit == "°" || text == "—" {
+                    ""
+                } else {
+                    " "
+                };
+                let unit = if text == "—" { "" } else { unit };
+                let t = RichText::new(format!("{text}{sep}{unit}")).color(color);
+                ui.label(if summary { t.strong() } else { t });
+            })
+            .response
+            .on_hover_text(hint);
+        }
+    });
 }
 
 /// The label of a table's Largest Difference row, with its hover.

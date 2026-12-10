@@ -96,6 +96,9 @@ pub struct Context {
     pub operator_id: String,
     pub identity_id: String,
     pub work_order: String,
+    /// The Service Order the timing is for; empty for none, when the ERP
+    /// files it on the watch's newest open order itself.
+    pub service_order: String,
     pub qa_standard: String,
     pub temperature_condition: String,
     pub measurement_type: String,
@@ -171,6 +174,11 @@ impl PositionResult {
             "measurements": Value::Object(measurements),
             "notes": self.notes,
         });
+        // Sent, and signed, only when named, so a result without one signs
+        // the same bytes as before.
+        if !ctx.service_order.is_empty() {
+            fields["service_order"] = json!(ctx.service_order);
+        }
         if let Some(extra) = self.enhanced.as_ref().filter(|_| enhanced) {
             fields["schema"] = json!(SCHEMA_ENHANCED);
             fields["enhanced_version"] = json!(ENHANCED_VERSION);
@@ -280,6 +288,7 @@ mod tests {
             operator_id: "OP1".into(),
             identity_id: "ID-1".into(),
             work_order: String::new(),
+            service_order: String::new(),
             qa_standard: "Workshop".into(),
             temperature_condition: "Room / 23C".into(),
             measurement_type: "Initial Certification".into(),
@@ -342,6 +351,18 @@ mod tests {
         // core: end less start less masked
         assert_eq!(r.duration_seconds, Some(50.0));
         assert!(r.notes.contains("100 beats over 50 s"), "{}", r.notes);
+    }
+
+    #[test]
+    fn a_service_order_is_signed_only_when_one_is_named() {
+        let figures = read_summary(&summary(vec![reading("3H", full(2.5))])).unwrap();
+        let r = &figures.results[0];
+        assert!(r.signed_fields(&ctx()).get("service_order").is_none());
+        let named = Context {
+            service_order: "SO-0042".into(),
+            ..ctx()
+        };
+        assert_eq!(r.signed_fields(&named)["service_order"], json!("SO-0042"));
     }
 
     #[test]

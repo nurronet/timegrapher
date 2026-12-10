@@ -74,6 +74,9 @@ struct SubmitArgs {
     operator: Option<String>,
     #[arg(long, default_value = "")]
     work_order: String,
+    /// The Service Order the timing is for. Default: the watch's newest open order, chosen by the ERP
+    #[arg(long, default_value = "")]
+    service_order: String,
     /// The QA standard the ERP judges the figures against
     #[arg(long, default_value = "Workshop")]
     qa_standard: String,
@@ -234,6 +237,7 @@ fn print_identity(identity: &Identity) {
         ("Part", part.map(String::as_str)),
         ("Watch unit", identity.current_watch_unit.as_deref()),
         ("Work order", identity.current_work_order.as_deref()),
+        ("Service order", identity.service_order.as_deref()),
         ("Status", Some(status.as_str())),
         (
             "Recommended",
@@ -321,6 +325,7 @@ fn context(
         operator_id: operator_id.to_string(),
         identity_id: args.identity.clone(),
         work_order: args.work_order.clone(),
+        service_order: args.service_order.clone(),
         qa_standard: args.qa_standard.clone(),
         temperature_condition: args.temperature.clone(),
         measurement_type: measurement_type.to_string(),
