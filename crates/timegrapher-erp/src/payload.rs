@@ -98,6 +98,12 @@ pub struct Context {
     pub work_order: String,
     pub qa_standard: String,
     pub temperature_condition: String,
+    /// The state of wind the positions were read at ("Full wind", "50%",
+    /// "25%"); empty when not recorded, and then not sent.
+    pub wind_level: String,
+    /// A chronograph's state during the reading ("Off" or "On"); empty for
+    /// a watch without one, and then not sent.
+    pub chronograph: String,
     pub measurement_type: String,
     /// UTC, `2026-11-11T09:30:00Z`.
     pub timestamp_iso: String,
@@ -171,6 +177,16 @@ impl PositionResult {
             "measurements": Value::Object(measurements),
             "notes": self.notes,
         });
+        // Sent, and signed, only when recorded, so a result without them
+        // signs the same bytes as before.
+        for (key, value) in [
+            ("wind_level", &ctx.wind_level),
+            ("chronograph", &ctx.chronograph),
+        ] {
+            if !value.is_empty() {
+                fields[key] = json!(value);
+            }
+        }
         if let Some(extra) = self.enhanced.as_ref().filter(|_| enhanced) {
             fields["schema"] = json!(SCHEMA_ENHANCED);
             fields["enhanced_version"] = json!(ENHANCED_VERSION);
@@ -282,9 +298,28 @@ mod tests {
             work_order: String::new(),
             qa_standard: "Workshop".into(),
             temperature_condition: "Room / 23C".into(),
+            wind_level: String::new(),
+            chronograph: String::new(),
             measurement_type: "Initial Certification".into(),
             timestamp_iso: "2026-11-11T09:30:00Z".into(),
         }
+    }
+
+    #[test]
+    fn wind_level_and_chronograph_are_signed_only_when_recorded() {
+        let figures = read_summary(&summary(vec![reading("3H", full(2.5))])).unwrap();
+        let r = &figures.results[0];
+        let plain = r.signed_fields(&ctx());
+        assert!(plain.get("wind_level").is_none());
+        assert!(plain.get("chronograph").is_none());
+        let recorded = Context {
+            wind_level: "25%".into(),
+            chronograph: "On".into(),
+            ..ctx()
+        };
+        let signed = r.signed_fields(&recorded);
+        assert_eq!(signed["wind_level"], json!("25%"));
+        assert_eq!(signed["chronograph"], json!("On"));
     }
 
     fn reading(position: &str, measurement: Value) -> Value {

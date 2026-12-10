@@ -38,6 +38,8 @@ fn context(operator_id: &str) -> Context {
         work_order: String::new(),
         qa_standard: "Workshop".into(),
         temperature_condition: "Room / 23C".into(),
+        wind_level: String::new(),
+        chronograph: String::new(),
         measurement_type: "Initial Certification".into(),
         timestamp_iso: "2026-11-11T09:30:00Z".into(),
     }

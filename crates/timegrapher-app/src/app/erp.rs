@@ -47,6 +47,20 @@ pub(super) const MEASUREMENT_TYPES: [&str; 5] = [
     "Qualification",
 ];
 pub(super) const TEMPERATURES: [&str; 4] = ["Room / 23C", "Cold / 8C", "Warm / 38C", "Custom"];
+/// The states of wind a profile's power reserve testing reads at, and a
+/// chronograph's two states, each with the choice that records none: the
+/// label shown, then the value the ERP is sent ("" is not sent).
+pub(super) const WIND_LEVELS: [(&str, &str); 4] = [
+    ("Not recorded", ""),
+    ("Full wind", "Full wind"),
+    ("50%", "50%"),
+    ("25%", "25%"),
+];
+pub(super) const CHRONOGRAPH_STATES: [(&str, &str); 3] = [
+    ("No chronograph", ""),
+    ("Chronograph off", "Off"),
+    ("Chronograph on", "On"),
+];
 
 pub(crate) const ERP_HELP: &[&str] = &[
     "Where the LN ERP is and who this station is, so a result sent from the ERP view is recorded \
@@ -146,6 +160,10 @@ pub(super) struct ErpState {
     pub(super) qa_standard: String,
     pub(super) measurement_type: String,
     pub(super) temperature: String,
+    /// The state of wind and chronograph state sent; empty for none. Set
+    /// back to none when another watch is picked.
+    pub(super) wind_level: String,
+    pub(super) chronograph: String,
     pub(super) view_note: Option<Note>,
     pub(super) sent: Vec<String>,
     /// The Bench's ERP card is folded to its one row.
@@ -315,6 +333,8 @@ impl ErpState {
         if self.temperature.is_empty() {
             self.temperature = TEMPERATURES[0].to_string();
         }
+        self.wind_level.clear();
+        self.chronograph.clear();
         self.view_note = None;
         self.sent.clear();
         self.search_open = false;
@@ -513,6 +533,8 @@ impl ErpState {
                 .unwrap_or_default(),
             qa_standard: self.qa_standard.clone(),
             temperature_condition: self.temperature.clone(),
+            wind_level: self.wind_level.clone(),
+            chronograph: self.chronograph.clone(),
             measurement_type: self.measurement_type.clone(),
             timestamp_iso: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
         };
@@ -1216,6 +1238,25 @@ impl TimegrapherApp {
                         .show_ui(ui, |ui| {
                             for c in choices {
                                 ui.selectable_value(current, (*c).to_string(), *c);
+                            }
+                        });
+                });
+            }
+            for (label, current, choices) in [
+                ("Wind", &mut erp.wind_level, &WIND_LEVELS[..]),
+                ("Chronograph", &mut erp.chronograph, &CHRONOGRAPH_STATES[..]),
+            ] {
+                let shown = choices
+                    .iter()
+                    .find(|(_, value)| *value == current.as_str())
+                    .map_or("", |(text, _)| *text);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(label).color(pal.text_secondary));
+                    egui::ComboBox::from_id_salt(label)
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            for (text, value) in choices {
+                                ui.selectable_value(current, (*value).to_string(), *text);
                             }
                         });
                 });
