@@ -56,6 +56,7 @@ fn position(name: &'static str, rate: f64) -> PositionResult {
         duration_seconds: Some(41.123456789),
         notes: "test".into(),
         enhanced: None,
+        raw_samples: Vec::new(),
     }
 }
 
@@ -215,7 +216,7 @@ fn the_stand_in_does_catch_a_figure_signed_unrounded_and_sent_with_six_decimals(
     let signature = submit::signature_entry(&b.signer, &signed);
     result.rate_s_per_day = Some(12.345679);
     let sent = result.signed_fields(&ctx);
-    let body = submit::wire_body(&sent, Some(signature), None, Some(TOKEN), None);
+    let body = submit::wire_body(&sent, Some(signature), None, Some(TOKEN), None, None);
     let reply = b.client.submit_timing_result(&body).unwrap();
     assert_eq!(reply.verification_status.as_deref(), Some("Invalid"));
     let _ = std::fs::remove_dir_all(&b.dir);
@@ -495,7 +496,14 @@ fn an_enhanced_block_changed_after_it_was_signed_is_not_kept_and_marked_invalid(
     let signature = submit::signature_entry(&b.signer, &signed);
     let mut block = result.enhanced.as_ref().unwrap().block.clone();
     block["measurement"]["rate_s_per_day"] = json!(-99.0);
-    let body = submit::wire_body(&signed, Some(signature), None, Some(TOKEN), Some(&block));
+    let body = submit::wire_body(
+        &signed,
+        Some(signature),
+        None,
+        Some(TOKEN),
+        Some(&block),
+        None,
+    );
     let reply = b.client.submit_timing_result(&body).unwrap();
     assert_eq!(reply.verification_status.as_deref(), Some("Invalid"));
     assert!(reply.verification_message.unwrap().contains("digest"));

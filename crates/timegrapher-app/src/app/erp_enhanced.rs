@@ -65,7 +65,7 @@ pub(super) fn attach(results: &mut [PositionResult], input: &EnhancedInput) -> V
 }
 
 /// The table's row, its detail and core's position for the ERP's name of one.
-fn row_of<'a>(
+pub(super) fn row_of<'a>(
     table: &'a guided::FreeTable,
     name: &str,
 ) -> Option<(core_session::Position, f64, &'a guided::RowDetail)> {

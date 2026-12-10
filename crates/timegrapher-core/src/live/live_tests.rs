@@ -1502,3 +1502,35 @@ fn profile_guides_come_from_the_latest_window_that_read_them() {
     assert_eq!(a.profile_guides_at(25.0), [Some(3.0), Some(2.0)]);
     assert_eq!(a.profile_guides_at(100.0), [Some(5.0), Some(6.0)]);
 }
+
+#[test]
+fn a_position_trace_counts_from_the_position_and_never_reaches_before_it() {
+    let cfg = SynthConfig {
+        duration_s: 60.0,
+        rate_s_per_day: 6.0,
+        ..Default::default()
+    };
+    let audio = generate(&cfg, |_| 270.0, |_| 0.0);
+    let mut a = LiveAnalyzer::new(48000, LiveConfig::default());
+    feed(&mut a, &audio.samples);
+    let spans = [(5.0, 25.0), (35.0, 50.0)];
+    let trace = a.position_trace(&spans, 10.0);
+    // 11 readings in the first stretch (15 s to 25 s), 6 in the second (45 s to 50 s)
+    assert_eq!(trace.len(), 17);
+    assert_eq!((trace[0].t, trace[10].t, trace[11].t), (10.0, 20.0, 30.0));
+    assert!(trace.windows(2).all(|w| w[0].t < w[1].t));
+    // each is the reading ending at its own time in the take
+    assert_eq!(
+        trace[11].rate_s_per_day,
+        TrendReading::of(45.0, &a.reading_at(45.0, 10.0)).rate_s_per_day
+    );
+    let rates: Vec<f64> = trace.iter().filter_map(|r| r.rate_s_per_day).collect();
+    assert!(
+        !rates.is_empty() && rates.iter().all(|r| (r - 6.0).abs() < 1.0),
+        "{rates:?}"
+    );
+    assert!(
+        a.position_trace(&[(0.0, 5.0)], 10.0).is_empty(),
+        "shorter than the averaging"
+    );
+}

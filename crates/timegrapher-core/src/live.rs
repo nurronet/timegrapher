@@ -1575,7 +1575,32 @@ impl TrendReading {
     }
 }
 
+/// Seconds between the readings of a position's trace ([`LiveAnalyzer::position_trace`]).
+pub const POSITION_TRACE_STEP_S: f64 = 1.0;
+
 impl LiveAnalyzer {
+    /// One position's readings over the stretches it was read over, for a
+    /// chart of that position alone (the ERP's certificate plots one per
+    /// position): one every [`POSITION_TRACE_STEP_S`], each averaged over
+    /// `average_s` and none reaching back before its stretch began, so no
+    /// reading mixes in the position before. `t` counts seconds into the
+    /// position, its stretches laid end to end.
+    pub fn position_trace(&self, spans: &[(f64, f64)], average_s: f64) -> Vec<TrendReading> {
+        let mut out = Vec::new();
+        let mut before = 0.0;
+        for &(from, to) in spans {
+            let mut end = from + average_s;
+            while end <= to + 1e-9 {
+                let mut r = TrendReading::of(end, &self.reading_at(end, average_s));
+                r.t = before + (end - from);
+                out.push(r);
+                end += POSITION_TRACE_STEP_S;
+            }
+            before += to - from;
+        }
+        out
+    }
+
     /// The readings over the whole of what has been heard, each averaged
     /// over `average_s` ([`Self::reading_at`]), at [`trend_times`].
     pub fn trend(&self, average_s: f64) -> Vec<TrendReading> {
