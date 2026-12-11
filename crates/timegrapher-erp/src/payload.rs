@@ -48,6 +48,41 @@ pub struct PositionResult {
     pub notes: String,
     /// The richer data for this position, when the station sends it.
     pub enhanced: Option<Enhanced>,
+    /// The position's readings over time, for the ERP's plot of it. They
+    /// travel unsigned, as `raw_samples`: the signed figures are the result.
+    pub raw_samples: Vec<RawSample>,
+}
+
+/// One reading of a position's trace: `t` seconds into the position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RawSample {
+    pub t: f64,
+    pub rate_s_per_day: Option<f64>,
+    pub amplitude_deg: Option<f64>,
+    pub beat_error_ms: Option<f64>,
+}
+
+impl RawSample {
+    /// As the ERP reads it, with the same rounding as the signed figures.
+    pub fn to_json(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("t".into(), json!(round6(self.t)));
+        for (key, value) in [
+            ("rate_s_per_day", self.rate_s_per_day),
+            ("amplitude_deg", self.amplitude_deg),
+            ("beat_error_ms", self.beat_error_ms),
+        ] {
+            if let Some(v) = value {
+                m.insert(key.into(), json!(round6(v)));
+            }
+        }
+        Value::Object(m)
+    }
+}
+
+/// `raw_samples` as sent: none when the position has no trace.
+pub fn raw_samples_json(samples: &[RawSample]) -> Option<Value> {
+    (!samples.is_empty()).then(|| Value::Array(samples.iter().map(RawSample::to_json).collect()))
 }
 
 /// The richer data one position can carry beside its figures: the whole
@@ -290,6 +325,7 @@ fn one_reading(
             "Measured by timegrapher {software}: {beats} beats over {measured:.0} s ({label})"
         ),
         enhanced: None,
+        raw_samples: Vec::new(),
     })
 }
 
@@ -476,6 +512,22 @@ mod tests {
         for wire_only in ["signatures", "raw_samples", "session", "operator_session"] {
             assert!(v.get(wire_only).is_none(), "{wire_only}");
         }
+    }
+
+    #[test]
+    fn raw_samples_go_as_the_erp_reads_them_and_none_go_when_there_are_none() {
+        assert!(raw_samples_json(&[]).is_none());
+        let v = raw_samples_json(&[RawSample {
+            t: 10.0,
+            rate_s_per_day: Some(2.12345678),
+            amplitude_deg: Some(280.0),
+            beat_error_ms: None,
+        }])
+        .unwrap();
+        assert_eq!(
+            v,
+            json!([{"t": 10.0, "rate_s_per_day": 2.123457, "amplitude_deg": 280.0}])
+        );
     }
 
     fn enhanced_result() -> PositionResult {

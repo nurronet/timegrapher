@@ -58,10 +58,14 @@ pub fn wire_body(
     session: Option<&str>,
     operator_token: Option<&str>,
     enhanced: Option<&Value>,
+    raw_samples: Option<Value>,
 ) -> Vec<u8> {
     let mut body = signed.clone();
     if let Some(block) = enhanced {
         body["enhanced"] = block.clone();
+    }
+    if let Some(samples) = raw_samples {
+        body["raw_samples"] = samples;
     }
     if let Some(entry) = signature {
         body["signatures"] = json!([entry]);
@@ -115,6 +119,7 @@ pub fn send_session(
             report.session.as_deref(),
             token.as_deref(),
             block,
+            crate::payload::raw_samples_json(&result.raw_samples),
         );
         let outcome = client
             .submit_timing_result(&body)
@@ -329,6 +334,7 @@ mod tests {
             Some(json!({"key_id": "k"})),
             Some("S-1"),
             Some("tok"),
+            None,
             None,
         );
         let mut parsed: Value = serde_json::from_slice(&body).unwrap();

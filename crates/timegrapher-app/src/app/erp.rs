@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use timegrapher_erp::client::{Client, Identity, LoginOutcome};
 use timegrapher_erp::config::{self, Config};
 use timegrapher_erp::operator::{self, OperatorSession, Pin};
-use timegrapher_erp::payload::{Context, PositionResult};
+use timegrapher_erp::payload::{Context, PositionResult, RawSample};
 use timegrapher_erp::register::{self, Registration};
 use timegrapher_erp::signing::Signer;
 use timegrapher_erp::submit::{self, Report};
@@ -713,6 +713,34 @@ pub(super) fn report_lines(report: &Report) -> Vec<String> {
     lines
 }
 
+/// Gives each result its trace: the position's readings over the
+/// stretches the table read it over, each averaged as the live cards are.
+pub(super) fn attach_traces(
+    results: &mut [PositionResult],
+    table: &guided::FreeTable,
+    live: &timegrapher_core::live::LiveAnalyzer,
+) {
+    for result in results.iter_mut() {
+        let Some((_, _, detail)) = erp_enhanced::row_of(table, result.position) else {
+            continue;
+        };
+        result.raw_samples = live
+            .position_trace(&detail.spans, timegrapher_core::live::DEFAULT_AVERAGE_S)
+            .into_iter()
+            .filter(|r| r.rate_s_per_day.is_some())
+            .map(|r| RawSample {
+                t: r.t,
+                rate_s_per_day: r.rate_s_per_day,
+                amplitude_deg: r.amplitude_deg,
+                beat_error_ms: core_session::beat_error_size(
+                    r.beat_error_unlock_ms,
+                    r.beat_error_ms,
+                ),
+            })
+            .collect();
+    }
+}
+
 /// The Positions Test table's positions that have a reading, as results for
 /// the ERP: each position's name, its rate, beat error and amplitude, the
 /// beat rate and lift angle, and the seconds marked. A note typed goes first
@@ -753,6 +781,7 @@ pub(super) fn results_from_table(
                     format!("{note}\n{auto}")
                 },
                 enhanced: None,
+                raw_samples: Vec::new(),
             })
         })
         .collect()
@@ -804,8 +833,17 @@ impl TimegrapherApp {
         let Some(table) = self.free_table_shown(ctx) else {
             return Vec::new();
         };
-        let lift = self.lift_known().then_some(self.lift_deg);
-        results_from_table(&table, self.bph, lift, &self.erp.note)
+        // The beat rate and lift the figures were read with: on Auto, the
+        // rate found from the beats; the lift as set, a default one too,
+        // since the amplitude sent was read with it.
+        let bph = self
+            .bph
+            .or_else(|| self.live.as_ref().and_then(|l| l.bph()));
+        let mut results = results_from_table(&table, bph, Some(self.lift_deg), &self.erp.note);
+        if let Some(live) = self.live.as_ref() {
+            attach_traces(&mut results, &table, live);
+        }
+        results
     }
 
     /// Settings > ERP.

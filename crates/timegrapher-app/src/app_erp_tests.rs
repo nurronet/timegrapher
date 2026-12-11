@@ -1502,3 +1502,27 @@ fn the_positions_table_carries_core_s_measurement_and_the_stretches() {
     let indices = t.indices.as_ref().unwrap();
     assert!(indices.get("x").is_some() && indices.get("d_rate").is_some());
 }
+
+#[test]
+fn each_result_sent_carries_its_trace_and_the_beat_rate_and_lift_read_with() {
+    let mut app = app_with_positions();
+    let ctx = egui::Context::default();
+    for _ in 0..500 {
+        if app.free_table_shown(&ctx).is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let results = app.erp_results_now(&ctx);
+    assert!(results.len() >= 2, "{results:?}");
+    let found = app.bph.or_else(|| app.live.as_ref().and_then(|l| l.bph()));
+    assert!(found.is_some(), "a beat rate set or found");
+    for r in &results {
+        assert_eq!(r.beat_frequency_bph, found.map(f64::from), "{}", r.position);
+        assert_eq!(r.lift_angle_deg, Some(app.lift_deg), "{}", r.position);
+        assert!(!r.raw_samples.is_empty(), "{}: no trace", r.position);
+        let t: Vec<f64> = r.raw_samples.iter().map(|s| s.t).collect();
+        assert!(t.windows(2).all(|w| w[0] < w[1]), "{}: {t:?}", r.position);
+        assert!(r.raw_samples.iter().all(|s| s.rate_s_per_day.is_some()));
+    }
+}
