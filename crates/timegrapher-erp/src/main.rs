@@ -82,6 +82,12 @@ struct SubmitArgs {
     qa_standard: String,
     #[arg(long, default_value = "Room / 23C")]
     temperature: String,
+    /// The state of wind the positions were read at: "Full wind", "50%" or "25%". Default: not recorded
+    #[arg(long, default_value = "")]
+    wind_level: String,
+    /// For a chronograph, whether it was running: "Off" or "On". Default: not recorded
+    #[arg(long, default_value = "")]
+    chronograph: String,
     /// Default: the type the ERP recommends for the identity
     #[arg(long)]
     measurement_type: Option<String>,
@@ -328,6 +334,8 @@ fn context(
         service_order: args.service_order.clone(),
         qa_standard: args.qa_standard.clone(),
         temperature_condition: args.temperature.clone(),
+        wind_level: args.wind_level.clone(),
+        chronograph: args.chronograph.clone(),
         measurement_type: measurement_type.to_string(),
         timestamp_iso: now_iso(),
     }
