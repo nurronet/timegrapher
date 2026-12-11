@@ -70,6 +70,10 @@ pub struct Identity {
     pub item: Option<String>,
     pub current_watch_unit: Option<String>,
     pub current_work_order: Option<String>,
+    /// The Service Order the watch is in for: the one whose number was
+    /// scanned, or the newest open order for the watch. None for stock.
+    #[serde(default)]
+    pub service_order: Option<String>,
     pub lifecycle_status: Option<String>,
     pub functional_grade: Option<String>,
     pub qa_status: Option<String>,

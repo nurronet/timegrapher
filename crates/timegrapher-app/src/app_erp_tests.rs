@@ -5,7 +5,9 @@
 //! does.
 
 use super::erp::{results_from_table, Reply, FIELD_W};
+use super::erp_card::SIDE_W;
 use super::tests::{painted_text, screen, themed};
+use super::tests::{queued_capture, save_failure_fixture};
 use super::*;
 use std::time::{Duration, Instant, SystemTime};
 use timegrapher_erp::client::{Identity, LoginOutcome};
@@ -615,24 +617,166 @@ fn a_set_up_erp_puts_a_card_with_a_quick_search_at_the_top_of_the_bench() {
     let erp = start_erp();
     let (mut app, dir) = set_up("card", &erp);
     let text = frame_text(&mut app);
+    // Closed, the card is a strip: the search, who, Next Position, Send,
+    // the ERP view and Show Details, and no details.
     for want in [
         "Quick search the ERP",
         "Not signed in",
+        "Next Position",
         "Send 0 Positions",
         "ERP View",
-        "Search above to pick the watch being measured.",
-        "The Positions Test on the Bench shows here.",
+        "Show Details",
     ] {
         assert!(text.contains(want), "{want}: {text}");
     }
+    assert!(!text.contains("Search above to pick"), "{text}");
+    assert!(!text.contains("Hide Details"), "{text}");
     // The Bench itself is still there under it.
     assert!(text.contains("Listen"), "{text}");
-    // Folded, the card keeps its one row.
-    app.erp.card_closed = true;
+    // Opened, it is the sidebar with every detail.
+    app.erp.side_open = true;
     let text = frame_text(&mut app);
-    assert!(text.contains("Quick search the ERP"), "{text}");
-    assert!(!text.contains("Search above to pick"), "{text}");
+    for want in [
+        "Hide Details",
+        "Quick search the ERP",
+        "Search above to pick the watch being measured.",
+        "Measurement",
+        "QA Standard",
+        "Temperature",
+        "Positions",
+        "The Positions Test on the Bench shows here.",
+        "Next Position",
+        "Send 0 Positions",
+        "ERP View",
+        "Listen",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    assert!(!text.contains("Show Details"), "{text}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Opened, the card stands down the window's left edge and the Bench is
+/// laid out to its right; Hide Details folds it back to the strip.
+#[test]
+fn show_details_puts_the_card_down_the_left_edge_and_hide_details_folds_it() {
+    let erp = start_erp();
+    let (mut app, dir) = set_up("card-side", &erp);
+    click_on(&mut app, "Show Details");
+    assert!(app.erp.side_open);
+    let ctx = themed();
+    let mut out = ctx.run(screen(), |ctx| app.panels(ctx));
+    for _ in 0..2 {
+        out = ctx.run(screen(), |ctx| app.panels(ctx));
+    }
+    let hide = text_middle(&out, "Hide Details").expect("Hide Details");
+    let search = text_middle(&out, "Quick search the ERP").expect("the search");
+    let send = text_middle(&out, "Send 0 Positions").expect("Send");
+    assert!(hide.x < SIDE_W && search.x < SIDE_W && send.x < SIDE_W);
+    // Top to bottom, as the station's panel is.
+    assert!(search.y < send.y);
+    let listen = text_middle(&out, "Listen").expect("the Bench");
+    assert!(
+        listen.x > SIDE_W,
+        "the Bench is right of the card: {listen:?}"
+    );
+    // Not on the other views.
+    app.view = View::Watches;
+    assert!(!frame_text(&mut app).contains("Hide Details"));
+    app.view = View::Bench;
+    click_on(&mut app, "Hide Details");
+    assert!(!app.erp.side_open);
+    assert!(frame_text(&mut app).contains("Show Details"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A Service Order's number typed or scanned finds the watch on it; the
+/// card shows the order and the results are sent, and signed, for it.
+#[test]
+fn a_service_order_found_by_its_number_goes_with_the_results() {
+    let erp = start_erp();
+    let (mut app, dir) = set_up("service-order", &erp);
+    let ctx = egui::Context::default();
+    app.erp.query = "SO-0042".into();
+    app.erp.typed_at = Some(Instant::now() - Duration::from_secs(5));
+    app.erp.search_open = true;
+    app.erp_poll(&ctx);
+    finish(&mut app);
+    assert_eq!(app.erp.results.len(), 1);
+    // The lookup of the watch names no order: the one it was found by stays.
+    app.erp.look_up(&ctx, "ID-1".into());
+    finish(&mut app);
+    let picked = app.erp.picked.as_ref().unwrap();
+    assert_eq!(picked.service_order.as_deref(), Some("SO-0042"));
+    assert!(frame_text(&mut app).contains("SO-0042"));
+    app.erp.side_open = true;
+    let text = frame_text(&mut app);
+    assert!(
+        text.contains("Service Order") && text.contains("SO-0042"),
+        "{text}"
+    );
+    // Regulating against it: the Regulation Check is sent on that order.
+    app.erp.measurement_type = "Regulation Check".into();
+    app.erp.operator_id = "OP1".into();
+    app.erp.pin = Zeroizing::new(PIN.to_string());
+    app.erp.sign_in(&ctx);
+    finish(&mut app);
+    let results = results_from_table(&table(), Some(28800), Some(52.0), "");
+    app.erp.send(&ctx, results);
+    finish(&mut app);
+    assert_eq!(
+        app.erp.sent[0], "Dial Up: sent, Attested",
+        "{:?}",
+        app.erp.sent
+    );
+    let state = erp.state.lock().unwrap();
+    let body: serde_json::Value = state
+        .log
+        .iter()
+        .find(|(n, _, _)| n == "submit_timing_result")
+        .map(|(_, _, b)| serde_json::from_str(b).unwrap())
+        .unwrap();
+    assert_eq!(body["service_order"], "SO-0042");
+    assert_eq!(body["measurement_type"], "Regulation Check");
+    drop(state);
+    // A watch picked another way names no order: the ERP files the timing
+    // on the watch's open order itself.
+    app.erp.results.clear();
+    app.erp.look_up(&ctx, "ID-1".into());
+    finish(&mut app);
+    assert_eq!(app.erp.picked.as_ref().unwrap().service_order, None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Next Position waits for listening, then moves the watch through the six
+/// positions in the Positions Test's order, and stops after the last.
+#[test]
+fn next_position_moves_on_through_the_six_while_listening() {
+    let erp = start_erp();
+    let (mut app, dir) = set_up("next-position", &erp);
+    assert_eq!(
+        app.erp_next().err(),
+        Some("Listen first: Next Position moves the watch on as it is measured")
+    );
+    let (mut take, base2) = save_failure_fixture("erp-next");
+    let _tx = queued_capture(&mut take, &base2);
+    take.erp = std::mem::take(&mut app.erp);
+    take.set_position(Position::DialUp);
+    assert!(frame_text(&mut take).contains("Next Position: DD"));
+    let mut seen = vec![take.position];
+    for _ in 0..5 {
+        let i = guided::ORDER
+            .iter()
+            .position(|&p| p == take.position)
+            .unwrap();
+        let label = format!("Next Position: {}", guided::ORDER[i + 1].code());
+        click_on(&mut take, &label);
+        seen.push(take.position);
+    }
+    assert_eq!(seen, guided::ORDER.to_vec());
+    assert!(take.erp_next().is_err(), "nothing after Crown Right");
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(base2);
 }
 
 #[test]
@@ -655,6 +799,10 @@ fn the_quick_search_on_the_bench_lists_matches_and_the_pick_fills_the_card() {
     assert!(!app.erp.search_open);
     let text = frame_text(&mut app);
     assert!(!text.contains("ID-1  |  ETA 2824-2  |  Movement"), "{text}");
+    // The strip names it in a few words; the sidebar has its lines.
+    assert!(text.contains("ID-1  ETA 2824-2"), "{text}");
+    app.erp.side_open = true;
+    let text = frame_text(&mut app);
     for want in [
         "Part",
         "ETA 2824-2",
@@ -949,8 +1097,8 @@ fn the_card_offers_a_quick_sign_in_while_nobody_is_signed_in() {
     ] {
         assert!(text.contains(want), "{want}: {text}");
     }
-    // It stays when the card is folded.
-    app.erp.card_closed = true;
+    // It is in the sidebar too.
+    app.erp.side_open = true;
     assert!(frame_text(&mut app).contains("Sign In"));
     let _ = std::fs::remove_dir_all(dir);
 }

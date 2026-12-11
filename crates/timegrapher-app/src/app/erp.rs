@@ -166,8 +166,12 @@ pub(super) struct ErpState {
     pub(super) chronograph: String,
     pub(super) view_note: Option<Note>,
     pub(super) sent: Vec<String>,
-    /// The Bench's ERP card is folded to its one row.
-    pub(super) card_closed: bool,
+    /// The Bench's ERP card is open as the sidebar at the left, with every
+    /// detail; closed, it is the strip of one or two rows at the top.
+    pub(super) side_open: bool,
+    /// The Service Order the match picked was found under (its number was
+    /// typed or scanned), kept for when the lookup gives none.
+    order_hint: Option<String>,
     /// The Bench's quick search shows its matches under the card.
     pub(super) search_open: bool,
     /// The saved ERP answered its last check, which is made when the
@@ -320,6 +324,55 @@ impl ErpState {
         }
     }
 
+    /// The Measurement, QA Standard and Temperature to send with, each a
+    /// labelled list; `salt` keeps the ERP view's and the sidebar's apart.
+    pub(super) fn choices(&mut self, ui: &mut egui::Ui, salt: &str) {
+        let pal = theme::pal(ui);
+        for (label, current, choices) in [
+            (
+                "Measurement",
+                &mut self.measurement_type,
+                &MEASUREMENT_TYPES[..],
+            ),
+            ("QA Standard", &mut self.qa_standard, &QA_STANDARDS[..]),
+            ("Temperature", &mut self.temperature, &TEMPERATURES[..]),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).color(pal.text_secondary));
+                egui::ComboBox::from_id_salt((label, salt))
+                    .selected_text(current.as_str())
+                    .show_ui(ui, |ui| {
+                        for c in choices {
+                            ui.selectable_value(current, (*c).to_string(), *c);
+                        }
+                    });
+            });
+        }
+        for (label, current, choices) in [
+            ("Wind", &mut self.wind_level, &WIND_LEVELS[..]),
+            (
+                "Chronograph",
+                &mut self.chronograph,
+                &CHRONOGRAPH_STATES[..],
+            ),
+        ] {
+            let shown = choices
+                .iter()
+                .find(|(_, value)| *value == current.as_str())
+                .map_or("", |(text, _)| *text);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).color(pal.text_secondary));
+                egui::ComboBox::from_id_salt((label, salt))
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for (text, value) in choices {
+                            ui.selectable_value(current, (*value).to_string(), *text);
+                        }
+                    });
+            });
+        }
+    }
+
     /// The identity picked, with what the ERP recommends for it.
     fn pick(&mut self, id: Identity) {
         self.measurement_type = id
@@ -338,6 +391,11 @@ impl ErpState {
         self.view_note = None;
         self.sent.clear();
         self.search_open = false;
+        let mut id = id;
+        let hint = self.order_hint.take();
+        if id.service_order.as_deref().is_none_or(str::is_empty) {
+            id.service_order = hint;
+        }
         self.picked = Some(id);
     }
 
@@ -398,6 +456,13 @@ impl ErpState {
     }
 
     pub(super) fn look_up(&mut self, ctx: &egui::Context, identity_id: String) {
+        // A match found by its Service Order's number keeps that order.
+        self.order_hint = self
+            .results
+            .iter()
+            .find(|r| r.identity_id.as_deref() == Some(identity_id.as_str()))
+            .and_then(|r| r.service_order.clone())
+            .filter(|o| !o.is_empty());
         let config = self.config.clone();
         self.start(ctx, move || {
             Reply::Looked(Box::new(
@@ -530,6 +595,11 @@ impl ErpState {
                 .picked
                 .as_ref()
                 .and_then(|i| i.current_work_order.clone())
+                .unwrap_or_default(),
+            service_order: self
+                .picked
+                .as_ref()
+                .and_then(|i| i.service_order.clone())
                 .unwrap_or_default(),
             qa_standard: self.qa_standard.clone(),
             temperature_condition: self.temperature.clone(),
@@ -1172,26 +1242,9 @@ impl TimegrapherApp {
             });
             return;
         };
-        let status = [&id.lifecycle_status, &id.functional_grade, &id.qa_status]
-            .iter()
-            .filter_map(|s| s.as_deref())
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let part = id.ln_part.clone().or_else(|| id.item.clone());
-        let rows = [
-            ("Identity", id.identity_id.clone()),
-            ("Movement S/N", id.movement_serial.clone()),
-            ("Part", part),
-            ("Watch Unit", id.current_watch_unit.clone()),
-            ("Work Order", id.current_work_order.clone()),
-            ("Status", (!status.is_empty()).then_some(status)),
-            ("Recommended", id.recommended_measurement_type.clone()),
-        ];
+        let rows = super::erp_card::identity_rows(&id);
         watches::panel(ui, |ui| {
             for (label, value) in rows {
-                let Some(value) = value.filter(|v| !v.is_empty()) else {
-                    continue;
-                };
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(label).color(pal.text_secondary));
                     ui.label(value);
@@ -1259,46 +1312,7 @@ impl TimegrapherApp {
         let signed_in = self.erp.signed_in();
         let mut go = false;
         watches::panel(ui, |ui| {
-            let erp = &mut self.erp;
-            for (label, current, choices) in [
-                (
-                    "Measurement",
-                    &mut erp.measurement_type,
-                    &MEASUREMENT_TYPES[..],
-                ),
-                ("QA Standard", &mut erp.qa_standard, &QA_STANDARDS[..]),
-                ("Temperature", &mut erp.temperature, &TEMPERATURES[..]),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(label).color(pal.text_secondary));
-                    egui::ComboBox::from_id_salt(label)
-                        .selected_text(current.as_str())
-                        .show_ui(ui, |ui| {
-                            for c in choices {
-                                ui.selectable_value(current, (*c).to_string(), *c);
-                            }
-                        });
-                });
-            }
-            for (label, current, choices) in [
-                ("Wind", &mut erp.wind_level, &WIND_LEVELS[..]),
-                ("Chronograph", &mut erp.chronograph, &CHRONOGRAPH_STATES[..]),
-            ] {
-                let shown = choices
-                    .iter()
-                    .find(|(_, value)| *value == current.as_str())
-                    .map_or("", |(text, _)| *text);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(label).color(pal.text_secondary));
-                    egui::ComboBox::from_id_salt(label)
-                        .selected_text(shown)
-                        .show_ui(ui, |ui| {
-                            for (text, value) in choices {
-                                ui.selectable_value(current, (*value).to_string(), *text);
-                            }
-                        });
-                });
-            }
+            self.erp.choices(ui, "view");
             ui.label(
                 RichText::new(if signed_in {
                     "Signed in: the ERP will attest these results."

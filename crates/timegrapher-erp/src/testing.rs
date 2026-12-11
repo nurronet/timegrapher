@@ -303,6 +303,12 @@ pub fn start_erp() -> Erp {
                 let items = if query.contains("query=ID") {
                     json!([{"identity_id": "ID-1", "display": "ID-1  |  ETA 2824-2  |  Movement",
                             "identity_type": "Movement", "ln_part": "ETA 2824-2"}])
+                } else if query.contains("query=SO-0042") {
+                    // A Service Order's number finds the watch on it, as the
+                    // ERP's search does, carrying the order.
+                    json!([{"identity_id": "ID-1", "display": "ID-1  |  ETA 2824-2  |  Order SO-0042",
+                            "identity_type": "Movement", "ln_part": "ETA 2824-2",
+                            "service_order": "SO-0042"}])
                 } else {
                     json!([])
                 };
