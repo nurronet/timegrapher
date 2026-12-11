@@ -36,6 +36,7 @@ fn context(operator_id: &str) -> Context {
         operator_id: operator_id.into(),
         identity_id: "ID-1".into(),
         work_order: String::new(),
+        service_order: String::new(),
         qa_standard: "Workshop".into(),
         temperature_condition: "Room / 23C".into(),
         wind_level: String::new(),

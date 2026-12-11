@@ -4138,6 +4138,17 @@ impl TimegrapherApp {
         }
         // The position keys (U, D and the hour digits), alone.
         self.position_keys(ctx);
+        // The ERP card opened as the sidebar takes the window's left edge
+        // before the Bench is laid out in what is left.
+        self.erp_side(
+            ctx,
+            bar.inner_margin(egui::Margin {
+                left: 12,
+                right: 0,
+                top: 8,
+                bottom: 12,
+            }),
+        );
         egui::CentralPanel::default()
             .frame(bar.inner_margin(egui::Margin {
                 left: 12,
